@@ -9,7 +9,7 @@ export async function POST(req: NextRequest) {
     await apiLimiter.check(10, ip);
 
     const body = await req.json();
-    const { amount, currency = "UGX", memberId, organizationId, phoneNumber } = body;
+    const { amount, currency = "UGX", memberId, organizationId, phoneNumber, paymentTypeCode } = body;
 
     if (!amount || amount <= 0 || !memberId || !organizationId || !phoneNumber) {
       return NextResponse.json({ error: "Missing parameters" }, { status: 400 });
@@ -18,6 +18,9 @@ export async function POST(req: NextRequest) {
     const intent = await paymentGateway.createPaymentIntent(amount, currency, {
       source: 'web_app',
       phoneNumber,
+      memberId,
+      organizationId,
+      paymentTypeCode: paymentTypeCode || 'account_activation',
       reference: `PAY-ACT-${Date.now()}`
     });
 

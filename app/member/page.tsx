@@ -311,23 +311,30 @@ export default function MemberDashboard() {
     setActionLoading(true);
 
     if (activeModal === 'deposit') {
-      const newBalance = parseFloat(wallet.cached_balance || "0") + amount;
-      await supabase.schema('kuntiy').from('accounts').update({ cached_balance: newBalance }).eq('id', wallet.id);
-      
-      const { data: entry } = await supabase.schema('kuntiy').from('journal_entries').insert({
-        organization_id: member.organization_id,
-        description: 'Wallet Deposit',
-        created_by: profile.id
-      }).select('id').single();
-
-      if (entry) {
-        await supabase.schema('kuntiy').from('journal_lines').insert({
-          journal_entry_id: entry.id,
-          account_id: wallet.id,
-          member_id: member.id,
-          line_type: 'deposit',
-          debit: amount
+      try {
+        const res = await fetch('/api/payments/intent', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            amount,
+            currency: 'UGX',
+            memberId: member.id,
+            organizationId: member.organization_id,
+            phoneNumber: phoneInput || member?.phone || profile?.phone,
+            paymentTypeCode: 'deposit'
+          })
         });
+        const json = await res.json();
+        if (json.success) {
+          alert("Payment intent created successfully! Status: Pending.\nYour wallet will be credited automatically when the mobile money payment completes.");
+          setActiveModal(null);
+          setAmountInput('');
+          setPhoneInput('');
+        } else {
+          throw new Error(json.error);
+        }
+      } catch (e: any) {
+        alert("Error: " + e.message);
       }
     } else if (activeModal === 'withdraw') {
       if (amount > parseFloat(wallet.cached_balance || "0")) {
@@ -441,42 +448,129 @@ export default function MemberDashboard() {
             To activate your Sacco Connect account and unlock all features, please purchase a virtual account card for <strong>UGX 5,000</strong>.
           </p>
           
-          <button onClick={async () => {
-            setActionLoading(true);
-            try {
-              const res = await fetch('/api/payments/intent', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                  amount: 5000,
-                  currency: 'UGX',
-                  memberId: member.id,
-                  organizationId: member.organization_id,
-                  phoneNumber: member?.phone || profile?.phone
-                })
-              });
-              const json = await res.json();
-              if (json.success) {
-                alert("Payment intent created successfully! (In production this would redirect to LivePay). Status: Pending.");
-                // We'll mimic the webhook success here for demo purposes if needed, otherwise wait.
-                // Since there's no actual LivePay webhook we can trigger from here easily without sharing keys,
-                // we'll instruct the user to check their phone.
-              } else {
-                throw new Error(json.error);
+          <div style={{ width: '100%', maxWidth: 400, background: '#FFF8F0', padding: 24, borderRadius: 24, border: '1px solid #EAE0CC', textAlign: 'left', marginBottom: 24, boxShadow: '0 4px 12px rgba(0,0,0,0.05)' }}>
+            <div style={{ marginBottom: 16 }}>
+              <label style={{ fontSize: 11, fontWeight: 800, color: '#A5927D', letterSpacing: '0.05em', marginBottom: 8, display: 'block', textTransform: 'uppercase' }}>
+                Payment Amount (Min 5,000 UGX)
+              </label>
+              <div style={{
+                display: 'flex', alignItems: 'center', background: '#FCFAEE', borderRadius: 14,
+                padding: '0 16px', height: 54, border: '1px solid #EAE0CC'
+              }}>
+                <span style={{ fontWeight: 700, color: '#3A271C', marginRight: 8 }}>UGX</span>
+                <input
+                  type="number"
+                  value={amountInput || '5000'}
+                  onChange={(e) => setAmountInput(e.target.value)}
+                  placeholder="5000"
+                  style={{
+                    border: 'none', background: 'transparent', outline: 'none', 
+                    flex: 1, fontSize: 16, fontWeight: 700, color: '#3A271C'
+                  }}
+                />
+              </div>
+            </div>
+            
+            <div style={{ marginBottom: 24 }}>
+              <label style={{ fontSize: 11, fontWeight: 800, color: '#A5927D', letterSpacing: '0.05em', marginBottom: 8, display: 'block', textTransform: 'uppercase' }}>
+                Mobile Money Number
+              </label>
+              <div style={{
+                display: 'flex', alignItems: 'center', background: '#FCFAEE', borderRadius: 14,
+                padding: '0 16px', height: 54, border: '1px solid #EAE0CC'
+              }}>
+                <Phone size={18} color="#A5927D" />
+                <input
+                  type="tel"
+                  required
+                  value={phoneInput || member?.phone || profile?.phone || ''}
+                  onChange={(e) => setPhoneInput(e.target.value)}
+                  placeholder="07..."
+                  style={{
+                    border: 'none', background: 'transparent', outline: 'none', 
+                    flex: 1, fontSize: 16, fontWeight: 700, color: '#3A271C', marginLeft: 12
+                  }}
+                />
+              </div>
+            </div>
+
+            <button onClick={async () => {
+              setActionLoading(true);
+              try {
+                const finalPhone = phoneInput || member?.phone || profile?.phone;
+                const finalAmount = parseFloat(amountInput) || 5000;
+                
+                if (finalAmount < 5000) {
+                  alert("Minimum activation fee is UGX 5,000");
+                  setActionLoading(false);
+                  return;
+                }
+                if (!finalPhone) {
+                  alert("Please provide a valid phone number");
+                  setActionLoading(false);
+                  return;
+                }
+
+                const res = await fetch('/api/payments/intent', {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({
+                    amount: finalAmount,
+                    currency: 'UGX',
+                    memberId: member.id,
+                    organizationId: member.organization_id,
+                    phoneNumber: finalPhone,
+                    paymentTypeCode: 'account_activation'
+                  })
+                });
+                const json = await res.json();
+                if (json.success) {
+                  const intentId = json.intent.id;
+                  alert("Payment intent created successfully! (In production this would trigger a mobile money popup via NaJiki). Status: Pending.\nYour account will be activated automatically when the payment completes.");
+                  setPhoneInput('');
+                  setAmountInput('');
+                  
+                  // Polling NaJiki API mechanism
+                  let attempts = 0;
+                  const interval = setInterval(async () => {
+                    attempts++;
+                    try {
+                      // Poll NaJiki API
+                      const response = await fetch(`https://najiki.netlify.app/api/payments/${intentId}`);
+                      if (response.ok) {
+                        const payment = await response.json();
+                        if (payment.status === 'success' || payment.status === 'successful') {
+                          clearInterval(interval);
+                          
+                          // Wait briefly for webhook to process the DB updates
+                          setTimeout(() => {
+                            alert("Payment successful! Your account is now activated!");
+                            fetchData(); // Reload the UI
+                          }, 1500);
+                        }
+                      }
+                    } catch (e) {}
+                    if (attempts > 30) clearInterval(interval); // 1 minute max polling
+                  }, 2000); // Check every 2 seconds
+                  
+                } else {
+                  throw new Error(json.error);
+                }
+              } catch (e: any) {
+                alert("Error: " + e.message);
+              } finally {
+                setActionLoading(false);
               }
-            } catch (e: any) {
-              alert("Error: " + e.message);
-            } finally {
-              setActionLoading(false);
-            }
-          }} disabled={actionLoading} style={{
-            width: "100%", padding: "18px", borderRadius: 18, border: "none", cursor: actionLoading ? "not-allowed" : "pointer",
-            background: `linear-gradient(135deg, ${T.cDeep} 0%, ${T.blue} 100%)`,
-            color: "white", fontWeight: 700, fontSize: 16, display: "flex", alignItems: "center", justifyContent: "center", gap: 10,
-            boxShadow: `0 10px 28px ${T.blue}50`, letterSpacing: "-0.01em"
-          }}>
-            {actionLoading ? <Loader2 size={20} className="animate-spin" /> : <><Shield size={20} /> Purchase Card (UGX 5,000)</>}
-          </button>
+            }} disabled={actionLoading} style={{
+              width: "100%", padding: "18px", borderRadius: 18, border: "none", cursor: actionLoading ? "not-allowed" : "pointer",
+              background: `linear-gradient(135deg, #022C22 0%, ${T.green} 100%)`,
+              color: "white", fontWeight: 700, fontSize: 16, display: "flex", alignItems: "center", justifyContent: "center", gap: 10,
+              boxShadow: `0 10px 28px ${T.green}50`, letterSpacing: "-0.01em"
+            }}>
+              {actionLoading ? <Loader2 size={20} className="animate-spin" /> : <><Shield size={20} /> Purchase Card Now</>}
+            </button>
+          </div>
+
           
           <button onClick={handleSignOut} style={{ marginTop: 24, fontSize: 14, color: T.sub, background: 'none', border: 'none', cursor: 'pointer', fontWeight: 600 }}>
             Sign Out
@@ -1051,7 +1145,7 @@ export default function MemberDashboard() {
                   {activeModal === 'deposit' ? 'Wallet Top Up' : 'Wallet Withdraw'}
                 </h3>
                 <p style={{ fontSize: 13, color: '#887563', margin: 0 }}>
-                  {activeModal === 'deposit' ? 'Add SMS credits via LivePay Mobile Money' : 'Withdraw funds via Mobile Money'}
+                  {activeModal === 'deposit' ? 'Add funds via Mobile Money' : 'Withdraw funds via Mobile Money'}
                 </p>
               </div>
 
